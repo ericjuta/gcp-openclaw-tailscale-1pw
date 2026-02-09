@@ -158,7 +158,8 @@ sudo tailscale up
 
 ## 5. Configure The Gateway Token (Manual)
 
-The systemd unit is gated on `/etc/openclaw/openclaw.env` existing.
+The `openclaw-gateway` systemd unit is enabled at boot, but it will not run successfully until a token is configured.
+If no token is present yet, the wrapper logs a clear "Missing token" message and exits with a configuration error (so systemd will not restart-loop).
 
 On the VM:
 
@@ -167,7 +168,7 @@ sudo install -d -m 0755 /etc/openclaw
 sudo bash -lc 'umask 077; cat >/etc/openclaw/openclaw.env <<EOF
 OPENCLAW_GATEWAY_TOKEN=REPLACE_WITH_A_STRONG_TOKEN
 EOF'
-sudo systemctl start openclaw-gateway
+sudo systemctl restart openclaw-gateway
 sudo systemctl status openclaw-gateway --no-pager
 ```
 

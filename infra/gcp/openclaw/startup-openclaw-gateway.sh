@@ -41,7 +41,19 @@ fetch_gce_metadata() {
 
 extract_json_string() {
   local field="$1"
-  sed -n "s/.*\"${field}\":\"\\([^\"]*\\)\".*/\\1/p"
+  if has_cmd jq; then
+    # Secret Manager responses nest base64 data under `.payload.data`.
+    # Metadata access token responses have top-level `.access_token`.
+    jq -r --arg field "$field" '
+      if $field == "data" then (.payload.data // .data // empty)
+      else (.[$field] // empty)
+      end
+    ' 2>/dev/null || true
+    return 0
+  fi
+
+  # Fallback for minimal images where jq isn't available (best-effort; less robust).
+  tr -d '\n' | sed -n "s/.*\"${field}\":\"\\([^\"]*\\)\".*/\\1/p" || true
 }
 
 fetch_gce_project_id() {
@@ -84,13 +96,13 @@ fetch_secret_manager_value() {
   local version="${2:-latest}"
 
   local project_id=""
-  project_id="$(fetch_gce_project_id)"
+  project_id="$(fetch_gce_project_id || true)"
   if [[ -z "$project_id" ]]; then
     return 1
   fi
 
   local access_token=""
-  access_token="$(fetch_gce_sa_access_token)"
+  access_token="$(fetch_gce_sa_access_token || true)"
   if [[ -z "$access_token" ]]; then
     return 1
   fi
@@ -112,8 +124,14 @@ fetch_secret_manager_value() {
     return 1
   fi
 
+  local decoded=""
+  decoded="$(echo "$data_b64" | base64 -d 2>/dev/null | tr -d '\r\n' || true)"
+  if [[ -z "$decoded" ]]; then
+    return 1
+  fi
+
   # Strip newlines since we embed this into env vars / CLI flags.
-  echo "$data_b64" | base64 -d 2>/dev/null | tr -d '\r\n' || true
+  echo -n "$decoded"
 }
 
 maybe_tailscale_up_from_metadata() {
@@ -127,7 +145,7 @@ maybe_tailscale_up_from_metadata() {
   authkey_secret_version="$(fetch_gce_metadata "instance/attributes/tailscale-authkey-secret-version")"
 
   if [[ -n "$authkey_secret" ]]; then
-    authkey="$(fetch_secret_manager_value "$authkey_secret" "${authkey_secret_version:-latest}")"
+    authkey="$(fetch_secret_manager_value "$authkey_secret" "${authkey_secret_version:-latest}" || true)"
   fi
 
   if [[ -z "$authkey" ]]; then
@@ -156,7 +174,7 @@ main() {
 
   log "Installing base packages..."
   apt-get update
-  apt_install curl ca-certificates gnupg git unzip
+  apt_install curl ca-certificates gnupg git jq unzip
 
   if ! has_cmd tailscale; then
     log "Installing Tailscale..."
@@ -254,6 +272,10 @@ log() {
   echo "[openclaw-gateway-start] $*" >&2
 }
 
+has_cmd() {
+  command -v "$1" >/dev/null 2>&1
+}
+
 fetch_gce_metadata() {
   local path="$1"
   curl -fsS -H "Metadata-Flavor: Google" \
@@ -263,7 +285,16 @@ fetch_gce_metadata() {
 
 extract_json_string() {
   local field="$1"
-  sed -n "s/.*\"${field}\":\"\\([^\"]*\\)\".*/\\1/p"
+  if has_cmd jq; then
+    jq -r --arg field "$field" '
+      if $field == "data" then (.payload.data // .data // empty)
+      else (.[$field] // empty)
+      end
+    ' 2>/dev/null || true
+    return 0
+  fi
+
+  tr -d '\n' | sed -n "s/.*\"${field}\":\"\\([^\"]*\\)\".*/\\1/p" || true
 }
 
 fetch_gce_project_id() {
@@ -306,13 +337,13 @@ fetch_secret_manager_value() {
   local version="${2:-latest}"
 
   local project_id=""
-  project_id="$(fetch_gce_project_id)"
+  project_id="$(fetch_gce_project_id || true)"
   if [[ -z "$project_id" ]]; then
     return 1
   fi
 
   local access_token=""
-  access_token="$(fetch_gce_sa_access_token)"
+  access_token="$(fetch_gce_sa_access_token || true)"
   if [[ -z "$access_token" ]]; then
     return 1
   fi
@@ -334,7 +365,13 @@ fetch_secret_manager_value() {
     return 1
   fi
 
-  echo "$data_b64" | base64 -d 2>/dev/null | tr -d '\r\n' || true
+  local decoded=""
+  decoded="$(echo "$data_b64" | base64 -d 2>/dev/null | tr -d '\r\n' || true)"
+  if [[ -z "$decoded" ]]; then
+    return 1
+  fi
+
+  echo -n "$decoded"
 }
 
 read_token_from_env_file() {
@@ -354,7 +391,7 @@ token=""
 secret_ref="$(fetch_gce_metadata "instance/attributes/openclaw-gateway-token-secret")"
 secret_ver="$(fetch_gce_metadata "instance/attributes/openclaw-gateway-token-secret-version")"
 if [[ -n "$secret_ref" ]]; then
-  token="$(fetch_secret_manager_value "$secret_ref" "${secret_ver:-latest}")"
+  token="$(fetch_secret_manager_value "$secret_ref" "${secret_ver:-latest}" || true)"
 fi
 
 if [[ -z "$token" ]]; then
@@ -374,7 +411,8 @@ if [[ -z "$token" ]]; then
   log "  - Secret Manager metadata: openclaw-gateway-token-secret (preferred)"
   log "  - Instance metadata: openclaw-gateway-token/openclaw-token"
   log "  - File: /etc/openclaw/openclaw.env with OPENCLAW_GATEWAY_TOKEN=..."
-  exit 1
+  # Exit with a "configuration error" code so systemd doesn't restart-loop.
+  exit 78
 fi
 
 export OPENCLAW_GATEWAY_TOKEN="$token"
@@ -395,6 +433,7 @@ Environment=NODE_ENV=production
 Environment=PATH=/opt/bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/usr/local/bin/openclaw-gateway-start
 Restart=on-failure
+RestartPreventExitStatus=78
 RestartSec=5
 
 [Install]

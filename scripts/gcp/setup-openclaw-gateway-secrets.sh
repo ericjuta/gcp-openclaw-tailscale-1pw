@@ -18,7 +18,7 @@ OPENCLAW_TOKEN=""
 TAILSCALE_AUTHKEY=""
 
 print_usage() {
-  cat <<'EOF'
+  cat <<EOF
 Bootstrap Secret Manager + IAM for a hardened OpenClaw Gateway VM.
 
 This script:
@@ -41,8 +41,8 @@ Options:
   --service-account-name <name>        Service account name to create/use (default: openclaw-gateway)
   --service-account-email <email>      Use an existing service account email (skips creation)
 
-  --openclaw-secret <name>             Secret name for OpenClaw token (default: openclaw-gateway-token)
-  --tailscale-secret <name>            Secret name for Tailscale auth key (default: tailscale-authkey)
+  --openclaw-secret <name>             Secret name for OpenClaw token (default: ${OPENCLAW_SECRET})
+  --tailscale-secret <name>            Secret name for Tailscale auth key (default: ${TAILSCALE_SECRET})
 
   --openclaw-token <value|op://...>    Token value or 1Password ref (optional; if omitted, no version is added)
   --tailscale-authkey <value|op://...> Auth key value or 1Password ref (optional; if omitted, no version is added)
